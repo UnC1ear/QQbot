@@ -1,0 +1,6 @@
+# QQ Bot 配置文件
+# 可在此本地填写（勿提交私人 QQ 号/群号），或在 .env 中通过 PIG_MEMORY_OWNER / PIG_GROUP_IDS 配置
+
+pighub:
+  memory_owner: ""
+  group_ids: []

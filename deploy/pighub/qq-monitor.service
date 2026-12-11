@@ -1,0 +1,17 @@
+[Unit]
+Description=Read-only QQ exit and online-state monitor
+After=docker.service network-online.target
+
+[Service]
+Type=simple
+# 按实际部署用户与路径调整
+User=qqbot
+WorkingDirectory=/opt/qq-monitor
+ExecStart=/usr/bin/python3 /opt/qq-monitor/qq_monitor.py
+Restart=on-failure
+RestartSec=10
+Nice=10
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,38 @@
+services:
+  llbot:
+    image: llbot-local:v9.0.13
+    container_name: llbot
+    restart: unless-stopped
+    command:
+      - "--plugin"
+      - "@luckylillia-dev/plugin-nt-protocol"
+      - "--plugin"
+      - "@luckylillia-dev/plugin-onebot11"
+    ports:
+      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:3080:3080"
+    environment:
+      - TZ=Asia/Shanghai
+      - WEBUI_PORT=3080
+      - NTQQ_MODE=direct
+      - NTQQ_ACCOUNT=${NTQQ_ACCOUNT:-}
+      - NTQQ_SIGN_CDN=china
+      - ONEBOT_HTTP_HOST=0.0.0.0
+      - ONEBOT_HTTP_PORT=3000
+      - ONEBOT_HTTP_TOKEN=${QQ_BOT_TOKEN}
+      - ONEBOT_HTTP_POST_URL=http://pighub-bot:8088/events
+      - ONEBOT_HTTP_POST_TOKEN=${PIGHUB_WEBHOOK_SECRET}
+    volumes:
+      - ./llbot_config:/app/llbot/data:rw
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - node -e "fetch('http://127.0.0.1:'+(process.env.WEBUI_PORT||3080)).then(()=>process.exit(0),()=>process.exit(1))"
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+networks:
+  default:
+    name: llbot_default

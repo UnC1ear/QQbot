@@ -1,0 +1,25 @@
+services:
+  pighub-bot:
+    build:
+      context: ../..
+      dockerfile: deploy/pighub/Dockerfile
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - pig-memory:/app/memory
+    environment:
+      QQ_BOT_API_URL: http://napcat:3000
+      PIG_MEMORY_PATH: /app/memory/groups.sqlite3
+    networks:
+      - napcat
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8088/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+networks:
+  napcat:
+    external: true
+    name: napcat_default
+volumes:
+  pig-memory:

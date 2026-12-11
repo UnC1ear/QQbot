@@ -1,0 +1,11 @@
+services:
+  pighub-bot:
+    environment:
+      QQ_BOT_API_URL: http://llbot:3000
+    networks:
+      - llbot
+
+networks:
+  llbot:
+    external: true
+    name: llbot_default
