@@ -24,3 +24,7 @@
 ```bash
 python -m unittest discover -s tests -v
 ```
+
+## 许可证
+
+本项目采用 [MIT License](LICENSE) 开源。
