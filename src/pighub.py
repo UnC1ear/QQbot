@@ -1,14 +1,27 @@
 from __future__ import annotations
 
 import os
+import posixpath
 import random
 import time
 from dataclasses import dataclass
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 
 BASE_URL = os.getenv("PIGHUB_BASE_URL", "https://pighub.top").strip().rstrip("/") or "https://pighub.top"
+
+
+def _base_url() -> str:
+    return os.getenv("PIGHUB_BASE_URL", BASE_URL).strip().rstrip("/") or "https://pighub.top"
+
+
+def _is_safe_image_path(image_url: str) -> bool:
+    parts = urlsplit(image_url)
+    if parts.scheme or parts.netloc:
+        return False
+    normalized = posixpath.normpath(parts.path)
+    return normalized.startswith("/images/") and normalized != "/images/"
 
 
 @dataclass(frozen=True)
@@ -26,24 +39,27 @@ class PigHub:
         self.expires = 0.0
 
     def random_image(self) -> PigImage:
+        base_url = _base_url()
         if not self.catalog or time.monotonic() >= self.expires:
-            response = self.client.get(f"{BASE_URL}/api/images", params={"sort": 2})
+            response = self.client.get(f"{base_url}/api/images", params={"sort": 2}, follow_redirects=False)
             response.raise_for_status()
+            if len(response.content) > 5 * 1024 * 1024:
+                raise ValueError("PigHub 图片目录响应过大")
             result = response.json()
             if result.get("code") != 0 or not isinstance(result.get("data"), list):
                 raise ValueError("PigHub 图片目录返回异常")
             catalog = [item for item in result["data"] if isinstance(item, dict)
                        and isinstance(item.get("image_url"), str)
-                       and item["image_url"].startswith("/images/")]
+                       and _is_safe_image_path(item["image_url"])]
             if not catalog:
                 raise ValueError("PigHub 图片目录为空")
             self.catalog = catalog
             self.expires = time.monotonic() + 3600
         item = random.choice(self.catalog)
-        url = str(httpx.URL(urljoin(BASE_URL, item["image_url"])))
-        with self.client.stream("GET", url) as response:
+        url = str(httpx.URL(urljoin(base_url, item["image_url"])))
+        with self.client.stream("GET", url, follow_redirects=False) as response:
             response.raise_for_status()
-            mime = response.headers.get("content-type", "").split(";")[0]
+            mime = response.headers.get("content-type", "").split(";")[0].strip().lower()
             if mime not in {"image/jpeg", "image/png", "image/gif", "image/webp"}:
                 raise ValueError("PigHub 未返回支持的图片")
             content = bytearray()

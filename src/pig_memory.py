@@ -1,4 +1,6 @@
 """Explicit, owner-controlled memories scoped to a QQ group."""
+from __future__ import annotations
+
 import os
 import time
 from contextlib import closing
@@ -20,10 +22,12 @@ class GroupMemory:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("CREATE TABLE IF NOT EXISTS memories ("
                        "id INTEGER PRIMARY KEY, group_id TEXT NOT NULL, content TEXT NOT NULL)")
+            db.execute("CREATE INDEX IF NOT EXISTS idx_memories_group ON memories (group_id)")
 
             db.execute("CREATE TABLE IF NOT EXISTS turns (id INTEGER PRIMARY KEY, "
                        "group_id TEXT NOT NULL, sender TEXT NOT NULL, prompt TEXT NOT NULL, "
                        "answer TEXT NOT NULL, created REAL NOT NULL)")
+            db.execute("CREATE INDEX IF NOT EXISTS idx_turns_group ON turns (group_id)")
 
     def _connect(self) -> sqlite3.Connection:
         return sqlite3.connect(self.path, timeout=10.0)
@@ -39,9 +43,11 @@ class GroupMemory:
         return messages
 
     def add_turn(self, group: int, sender: str, prompt: str, answer: str) -> None:
+        bounded_prompt = prompt[:6000]
+        bounded_answer = answer[:3500]
         with closing(self._connect()) as db, db:
             db.execute("INSERT INTO turns (group_id, sender, prompt, answer, created) VALUES (?, ?, ?, ?, ?)",
-                       (str(group), sender, prompt, answer, time.time()))
+                       (str(group), sender, bounded_prompt, bounded_answer, time.time()))
             db.execute("DELETE FROM turns WHERE group_id = ? AND id NOT IN "
                        "(SELECT id FROM turns WHERE group_id = ? ORDER BY id DESC LIMIT 40)",
                        (str(group), str(group)))
@@ -96,8 +102,11 @@ class GroupMemory:
         return "用法：@猪猪 查看记忆 [页码]，或 @猪猪 删除记忆 编号（每次一条）。"
 
     def remember(self, group: int, sender: str, prompt: str) -> str | None:
-        match = re.fullmatch(r"(?:请)?(?:帮我)?(?:记住|记一下|记下来|记忆)\s*[：:]?\s*(.*)",
-                             prompt.strip(), re.DOTALL)
+        match = re.fullmatch(
+            r"(?:请)?(?:帮我)?(?:(?:记住|记一下|记下来)\s*[：:]?\s*|记忆(?:\s*[：:]\s*|\s+))(.*)",
+            prompt.strip(),
+            re.DOTALL,
+        )
         if not match:
             return None
         if not self.owner or str(sender) != self.owner:

@@ -1,4 +1,6 @@
 """Opt-in web tools with no group history or member data in the request."""
+from __future__ import annotations
+
 import re
 from datetime import datetime
 
@@ -66,6 +68,8 @@ def web_answer(message: dict) -> str:
     links = []
     seen = set()
     for source in sources:
+        if not isinstance(source, dict):
+            continue
         url = source.get("url", "")
         if isinstance(url, str) and url.startswith(("https://", "http://")) and url not in seen:
             seen.add(url)

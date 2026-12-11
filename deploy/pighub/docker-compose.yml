@@ -5,6 +5,17 @@ services:
       dockerfile: deploy/pighub/Dockerfile
     restart: unless-stopped
     env_file: .env
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 512m
+    pids_limit: 128
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     volumes:
       - pig-memory:/app/memory
     environment:

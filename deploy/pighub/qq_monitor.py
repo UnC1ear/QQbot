@@ -4,6 +4,7 @@ import os
 import subprocess
 import threading
 import time
+import urllib.error
 import urllib.request
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
@@ -12,8 +13,18 @@ ROOT = Path(os.getenv('QQ_MONITOR_DIR', '/opt/qq-monitor/records'))
 CONFIG = Path(os.getenv('QQ_ONEBOT_CONFIG', '/opt/napcat/config/onebot11.json'))
 DIAGNOSTICS = Path(os.getenv('QQ_DIAGNOSTICS_PATH', '/opt/napcat/config/exit-diagnostics.jsonl'))
 STATUS_URL = os.getenv('QQ_ONEBOT_STATUS_URL', 'http://127.0.0.1:3000/get_status')
+CONTAINER_NAME = os.getenv('QQ_CONTAINER_NAME', 'napcat').strip() or 'napcat'
+ONEBOT_TOKEN = os.getenv('QQ_BOT_TOKEN', '').strip()
 LOCK = threading.Lock()
 TZ = timezone(timedelta(hours=8))
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, f"Redirect blocked: {msg}", headers, fp)
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
 
 
 def write(event, **fields):
@@ -26,7 +37,7 @@ def write(event, **fields):
 
 
 def snapshot():
-    run = subprocess.run(['docker', 'inspect', 'napcat'], capture_output=True, text=True, timeout=10)
+    run = subprocess.run(['docker', 'inspect', CONTAINER_NAME], capture_output=True, text=True, timeout=10)
     run.check_returncode()
     obj = json.loads(run.stdout)[0]
     state = obj['State']
@@ -35,13 +46,22 @@ def snapshot():
                 oom=state['OOMKilled'], restart_count=obj['RestartCount'], pid=state['Pid'])
 
 
-def probe():
+def _resolve_token() -> str:
+    if ONEBOT_TOKEN:
+        return ONEBOT_TOKEN
     config = json.loads(CONFIG.read_text())
     server = next(s for s in config['network']['httpServers']
                   if s.get('enable') and str(s.get('port')) == '3000')
-    req = urllib.request.Request(STATUS_URL, data=b'{}',
-        headers={'Authorization': 'Bearer ' + server.get('token', ''), 'Content-Type': 'application/json'})
-    with urllib.request.urlopen(req, timeout=5) as response:
+    return str(server.get('token', ''))
+
+
+def probe():
+    headers = {'Content-Type': 'application/json'}
+    token = _resolve_token()
+    if token:
+        headers['Authorization'] = 'Bearer ' + token
+    req = urllib.request.Request(STATUS_URL, data=b'{}', headers=headers)
+    with _OPENER.open(req, timeout=5) as response:
         result = json.load(response)
     data = result.get('data') or {}
     return dict(online=data.get('online'), good=data.get('good'), retcode=result.get('retcode'))
@@ -60,7 +80,7 @@ def watch_events():
         try:
             # A short replay window covers reconnect gaps; event timestamps expose duplicates.
             args = ['docker', 'events', '--since', str(int(time.time()) - 60),
-                    '--filter', 'container=napcat', '--format', '{{json .}}']
+                    '--filter', f'container={CONTAINER_NAME}', '--format', '{{json .}}']
             with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as child:
                 write('event_stream_connected')
                 for line in child.stdout:
@@ -109,7 +129,8 @@ def main():
                 offset = source.tell()
             for line in lines:
                 if not line.endswith(b'\n'):
-                    offset -= len(line)
+                    if len(line) < 65536:
+                        offset -= len(line)
                     continue
                 try:
                     item = json.loads(line)
@@ -117,10 +138,12 @@ def main():
                     write('qq_exit_diagnostic', diagnostic=allowed)
                 except (ValueError, UnicodeError):
                     pass
+            main.last_diag_error = None
         except OSError as exc:
-            if row != getattr(main, 'last_diag_error', None):
-                write('diagnostic_read_error', error=type(exc).__name__)
-                main.last_diag_error = row
+            err_name = type(exc).__name__
+            if err_name != getattr(main, 'last_diag_error', None):
+                write('diagnostic_read_error', error=err_name)
+                main.last_diag_error = err_name
         try:
             ROOT.mkdir(parents=True, exist_ok=True)
             status_path = ROOT / 'status.json'

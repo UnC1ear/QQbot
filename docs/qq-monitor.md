@@ -1,6 +1,6 @@
-# QQ 退出监控（NapCat 专用）
+# QQ 退出监控
 
-> **兼容性说明**：当前 `qq_monitor.py` 硬编码监控 `napcat` 容器并读取 NapCat 的 `onebot11.json` 结构，**暂不直接兼容 `deploy/llbot/`（LuckyLilliaBot）部署**。若切换至 LLBot，需待后续支持自定义容器名与直接传入 `QQ_BOT_TOKEN` 后再启用。
+> **协议端适配说明**：默认监控 `napcat` 容器并从 NapCat 的 `onebot11.json` 读取 Token；若使用 **LuckyLilliaBot（LLBot）**，可通过环境变量设置 `QQ_CONTAINER_NAME=llbot` 与 `QQ_BOT_TOKEN=<token>` 适配。
 
 宿主机 systemd 服务 `qq-monitor`，程序位于 `/opt/qq-monitor/qq_monitor.py`。
 仅使用 Python 标准库，不重启 QQ、不登录、不发送消息。服务自身异常退出时由 systemd 恢复，开机自动启动。
@@ -17,6 +17,8 @@
 
 | 变量名 | 默认值 | 说明 |
 | :--- | :--- | :--- |
+| `QQ_CONTAINER_NAME` | `napcat` | 要监控的 Docker 容器名（LLBot 设为 `llbot`） |
+| `QQ_BOT_TOKEN` | `""` | 直接指定 OneBot Bearer Token（配置后不再读取 `QQ_ONEBOT_CONFIG`） |
 | `QQ_MONITOR_DIR` | `/opt/qq-monitor/records` | 监控记录与 `status.json` 输出目录 |
 | `QQ_ONEBOT_CONFIG` | `/opt/napcat/config/onebot11.json` | NapCat OneBot 配置文件路径（用于读取 Bearer Token） |
 | `QQ_ONEBOT_STATUS_URL` | `http://127.0.0.1:3000/get_status` | OneBot 状态检查接口 |

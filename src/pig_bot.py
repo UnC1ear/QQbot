@@ -9,7 +9,9 @@ import logging
 import os
 import queue
 import re
+import signal
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
@@ -23,11 +25,12 @@ from src.qq_text import plain_text
 from src.qq_quote import reply_id, quote_context
 
 logger = logging.getLogger(__name__)
+MAX_TOTAL_PIG_BYTES = 24 * 1024 * 1024
 
 
 def read_event_body(stream, headers, limit: int = 1024 * 1024) -> bytes:
     """Decode HTTP chunked bodies used by NapCat, preserving bytes for HMAC."""
-    if headers.get("Transfer-Encoding", "").lower() == "chunked":
+    if headers.get("Transfer-Encoding", "").strip().lower() == "chunked":
         body = bytearray()
         while True:
             line = stream.readline(8193)
@@ -68,7 +71,11 @@ def parse_command(event: dict, groups: set[int]) -> tuple[int, int] | None:
     if event.get("post_type") != "message" or event.get("message_type") != "group":
         return None
     group = event.get("group_id")
-    if group not in groups or event.get("self_id") is None or event.get("user_id") == event.get("self_id"):
+    if (
+        group not in groups
+        or event.get("self_id") is None
+        or str(event.get("user_id")) == str(event.get("self_id"))
+    ):
         return None
     message = event.get("message", "")
     if isinstance(message, list):
@@ -94,15 +101,21 @@ def build_pig_reply(hub: PigHub, group: int, count: int, sender: str) -> tuple[s
             {"type": "text", "data": {"text": "猪蹄忙不过来啦，一次只能拱出1–20张！数量请输入 1–20，例如：随机猪猪 5"}}]}
     try:
         images = []
+        total_bytes = 0
         for _ in range(count):
             picture = hub.random_image()
+            if images and total_bytes + len(picture.content) > MAX_TOTAL_PIG_BYTES:
+                logger.info("随机猪猪总图片大小达到上限 (%d MiB)，截断本次数量为 %d 张",
+                            MAX_TOTAL_PIG_BYTES // (1024 * 1024), len(images))
+                break
+            total_bytes += len(picture.content)
             images.append({"type": "image", "data": {
                 "file": "base64://" + base64.b64encode(picture.content).decode()}})
     except Exception:
         logger.warning("PigHub 取图失败", exc_info=True)
         return "/send_group_msg", {"group_id": group, "message": [
             {"type": "text", "data": {"text": "猪猪图库暂时访问不了，请稍后再试"}}]}
-    if count == 1:
+    if len(images) == 1:
         return "/send_group_msg", {"group_id": group, "message": images}
     return "/send_group_forward_msg", {"group_id": group, "messages": [
         {"type": "node", "data": {"name": "随机猪猪", "uin": sender, "content": [image]}}
@@ -157,9 +170,11 @@ def build_chat_reply(
         history_prompt = "引用资料：" + json.dumps(quoted, ensure_ascii=False) + "\n本条问题：" + (value or "回应引用消息")
     context["本群长期记忆"] = memory.read(group)
 
-    answer, should_save = chat_reply_with_status(client, value, context, memory.history(group))
+    answer, should_save = chat_reply_with_status(
+        client, value, context, memory.history(group), owner=memory.owner
+    )
     save_turn = should_save and len(value) <= 6000
-    return plain_text(answer), save_turn, history_prompt
+    return plain_text(answer), save_turn, history_prompt[:6000]
 
 
 def _make_event_handler(
@@ -168,8 +183,13 @@ def _make_event_handler(
     job_queues: dict[str, queue.Queue],
     seen: dict[tuple, None],
     lock: threading.Lock,
+    cooldown_seconds: float = 0.0,
 ) -> type[BaseHTTPRequestHandler]:
+    last_trigger: dict[tuple, float] = {}
+
     class Handler(BaseHTTPRequestHandler):
+        timeout = 15
+
         def do_GET(self):
             self.send_response(200 if self.path == "/health" else 404)
             self.end_headers()
@@ -197,13 +217,25 @@ def _make_event_handler(
                         if command is not None
                         else ("chat", group, mention, str(event["user_id"]), reply_id(event.get("message")))
                     )
-                    key = (group, event.get("message_id"))
+                    msg_id = event.get("message_id")
+                    rate_key = (job[0], group, str(event.get("user_id", "")))
+                    now = time.monotonic()
                     with lock:
-                        if key not in seen:
+                        if cooldown_seconds > 0 and now - last_trigger.get(rate_key, 0.0) < cooldown_seconds:
+                            self.send_response(200)
+                            self.end_headers()
+                            self.wfile.write(b"{}")
+                            return
+                        if msg_id is None or (group, msg_id) not in seen:
                             job_queues[job[0]].put_nowait(job)
-                            seen[key] = None
-                            if len(seen) > 2048:
-                                del seen[next(iter(seen))]
+                            if cooldown_seconds > 0:
+                                last_trigger[rate_key] = now
+                                if len(last_trigger) > 2048:
+                                    del last_trigger[next(iter(last_trigger))]
+                            if msg_id is not None:
+                                seen[(group, msg_id)] = None
+                                if len(seen) > 2048:
+                                    del seen[next(iter(seen))]
                 self.send_response(200)
                 self.end_headers()
                 self.wfile.write(b"{}")
@@ -226,14 +258,19 @@ def main() -> None:
     secret = os.environ.get("PIGHUB_WEBHOOK_SECRET", "")
     if not secret or not cfg.qq_bot_api_url or not groups:
         raise ValueError("缺少事件签名密钥、OneBot 地址或猪猪功能群配置")
+    if not cfg.qq_bot_token:
+        logger.warning("QQ_BOT_TOKEN 未配置，请确认 OneBot 接口鉴权安全")
     job_queues = {kind: queue.Queue(maxsize=32) for kind in ("pig", "chat")}
     seen: dict[tuple, None] = {}
     lock = threading.Lock()
     memory = GroupMemory(owner=cfg.pig_memory_owner)
 
     def worker(jobs: queue.Queue) -> None:
-        with httpx.Client(timeout=25, follow_redirects=True) as client:
-            hub = PigHub(client)
+        with (
+            httpx.Client(timeout=25, follow_redirects=False) as client,
+            httpx.Client(timeout=25, follow_redirects=False) as hub_client,
+        ):
+            hub = PigHub(hub_client)
             while True:
                 kind, group, value, sender, quoted_id = jobs.get()
                 try:
@@ -262,7 +299,25 @@ def main() -> None:
         threading.Thread(target=worker, args=(jobs,), daemon=True).start()
     host = os.getenv("PIG_BOT_HOST", "0.0.0.0").strip() or "0.0.0.0"
     port = int(os.getenv("PIG_BOT_PORT", "8088").strip() or "8088")
-    ThreadingHTTPServer((host, port), _make_event_handler(secret, groups, job_queues, seen, lock)).serve_forever()
+    server = ThreadingHTTPServer(
+        (host, port),
+        _make_event_handler(secret, groups, job_queues, seen, lock, cooldown_seconds=2.0),
+    )
+
+    def _handle_signal(signum, _frame):
+        logger.info("收到终止信号 (%s)，正在优雅停止服务...", signum)
+        threading.Thread(target=server.shutdown, daemon=True).start()
+
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            signal.signal(sig, _handle_signal)
+        except (ValueError, OSError):
+            pass
+
+    try:
+        server.serve_forever()
+    finally:
+        server.server_close()
 
 
 if __name__ == "__main__":

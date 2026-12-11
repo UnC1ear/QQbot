@@ -12,6 +12,11 @@ Restart=on-failure
 RestartSec=10
 Nice=10
 UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/qq-monitor/records
 
 [Install]
 WantedBy=multi-user.target

@@ -1,4 +1,6 @@
 """Resolve the single message explicitly quoted by a group mention."""
+from __future__ import annotations
+
 import logging
 import re
 
@@ -35,10 +37,12 @@ def quote_context(client: httpx.Client, base_url: str, token: str, group: int,
         message = data.get("message", [])
         if isinstance(message, str):
             has_text = bool(re.sub(r"\[CQ:[^\]]*\]", "", message).strip())
+            has_media = bool(re.search(r"\[CQ:[^\]]*\]", message))
             text = re.sub(r"\[CQ:[^\]]*\]", "[非文字消息段]", message)
         elif isinstance(message, list):
             parts = []
             has_text = False
+            has_media = False
             for segment in message:
                 if not isinstance(segment, dict):
                     continue
@@ -50,13 +54,14 @@ def quote_context(client: httpx.Client, base_url: str, token: str, group: int,
                 elif kind == "at":
                     parts.append("@QQ " + str(detail.get("qq", "")))
                 else:
+                    has_media = True
                     parts.append("[非文字内容，未读取]")
             text = "".join(parts)
         else:
             raise ValueError("Unsupported quote")
         return {"作者QQ": str(sender.get("user_id", "")),
                 "作者群名片或昵称": sender.get("card") or sender.get("nickname") or "",
-                "含文字": has_text, "文字": text[:4000], "已截短": len(text) > 4000}
-    except (httpx.HTTPError, ValueError, TypeError, AttributeError) as exc:
+                "含文字": has_text, "含非文字": has_media, "文字": text[:4000], "已截短": len(text) > 4000}
+    except (httpx.HTTPError, ValueError, TypeError, AttributeError, RuntimeError) as exc:
         logger.warning("引用消息查询失败：%s", type(exc).__name__)
         return {"查询状态": "引用内容暂时无法读取，不要猜测内容"}
