@@ -13,9 +13,9 @@
 - `PIGHUB_WEBHOOK_SECRET`：自行生成的随机事件签名密钥。
 - `PIG_GROUP_IDS` / `PIG_MEMORY_OWNER`（可选）：白名单群号与记忆管理员 QQ 号，也可在根目录 `config.yaml` 中配置。
 
-从本目录运行 `docker compose up -d --build`。服务默认加入 `napcat_default` 网络并连接 `http://napcat:3000`，不映射宿主机端口；如需对接 LuckyLilliaBot，可参考 `deploy/llbot/README.md` 使用 `pighub.llbot.override.yml`。
+从本目录运行 `docker compose up -d --build`。服务默认加入 `napcat_default` 网络并连接 `http://napcat:3000`，不映射宿主机端口；如需对接 LuckyLilliaBot，请参考 [deploy/llbot/README.md](../llbot/README.md) 使用 `pighub.llbot.override.yml`（LLBot 通过 `ONEBOT_HTTP_POST_URL` 与 `ONEBOT_HTTP_POST_TOKEN` 环境变量配置事件上报，无需下方 NapCat JSON）。
 
-在协议端的 OneBot `network.httpClients` 中添加以下配置：
+若使用 **NapCat** 作为协议端，在其 OneBot `network.httpClients` 中添加以下配置：
 
 ```json
 {
@@ -30,7 +30,7 @@
 ```
 
 接收端验证协议端上报事件的 HMAC-SHA1 签名，忽略普通聊天、自发消息及白名单外的群。
-事件立即进入有限队列，单个工作线程取图回复；进程内对最近 2048 个消息 ID 去重。
+事件按类型进入两个独立有界队列（`pig` 取图队列与 `chat` AI 对话队列，各 32 槽位），分别由独立工作线程消费，互不阻塞；进程内对最近 2048 个消息 ID 去重。
 队列和去重记录不跨重启保存。图库目录缓存一小时，每次随机选择后下载图片并通过
 OneBot 图片段发送。取图失败会回复“猪猪图库暂时访问不了，请稍后再试”。
 
@@ -65,8 +65,8 @@ AI 使用乐子猪人设：呆萌反差、轻度反串，日常1–3句，认真
 
 ## 按需联网与帮助
 
-`@猪猪 功能`（或帮助）显示指令表。查一下、搜索、最新资讯、天气等关键词启用
-DeepSeek 内置搜索；包含网址时启用网页读取。保持关闭深度思考，普通闲聊不联网。
+`@猪猪 功能`（或帮助）显示指令表；`@猪猪 我是谁` / `我叫什么` / `我的群名片是什么` 直接返回实时群名片信息，不调用大模型。查一下、搜索、最新资讯、天气等关键词启用
+DeepSeek 内置搜索；包含网址时启用网页读取；在提问中加入 `不联网` / `不要联网` / `别联网` / `不搜索` 可强制关闭联网。保持关闭深度思考，普通闲聊不联网。
 联网请求只发送本条问题，不附群成员表、长期记忆或对话历史；群身份类搜索不启用。
 联网答案附最多3个来源链接，无法获得可核实来源时提示失败，不以模型猜测替代搜索结果。
 追问只保留回答文字和链接，不保留网页全文；要重新读网页请带上链接。
@@ -77,3 +77,16 @@ AI 与猪图使用独立队列，联网不会阻塞猪图；AI对话仍按顺序
 
 回复以纯文本输出，动作描写使用中文括号。联网仅在开头/结尾轻度玩梗，不改动事实和来源；
 翻旧账需匹配实际上下文及QQ，不猜成员活跃度。记忆管理权限由程序校验，不随人设改变。
+
+## 常见故障排查与备份
+
+- **协议端推送返回 HTTP 403**：`PIGHUB_WEBHOOK_SECRET` 与协议端配置的上报密钥不一致，请核对两处 `.env` 或 NapCat `httpClients[].token` 后重建容器。
+- **协议端推送返回 HTTP 503**：对应队列（`pig` 或 `chat`）32 槽位已满，查看 `docker compose logs --tail=100 pighub-bot` 确认是否存在 PigHub/DeepSeek 超时阻塞。
+- **DeepSeek 响应超时或报错**：检查 `DEEPSEEK_API_KEY`、`DEEPSEEK_MODEL` 及网络连通性，可按需调整 `DEEPSEEK_TIMEOUT`（默认 90 秒）。
+- **备份与恢复 SQLite 记忆卷（`pig-memory`）**：
+  ```bash
+  # 备份
+  docker run --rm -v pighub_pig-memory:/data -v "$PWD":/backup alpine \
+    tar czf /backup/pig-memory-$(date +%F).tar.gz -C /data .
+  # 恢复前先停止 pighub-bot，再解压回卷
+  ```

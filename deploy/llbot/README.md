@@ -40,3 +40,23 @@ docker compose \
   -f /path/to/llbot/pighub.llbot.override.yml \
   up -d --no-deps --force-recreate pighub-bot
 ```
+
+## 5. 可选启动参数与故障排查
+
+`startup.sh` 支持以下可选环境变量（通常保持默认即可，见 `.env.example`）：
+
+| 变量名 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `LLBOT_WEBUI_HOST` | `0.0.0.0` | 容器内 WebUI 监听地址 |
+| `LLBOT_WEBUI_PORT` | `3080` | 容器内 WebUI 端口 |
+| `PROTOCOL_MODE` | `direct` | 协议运行模式 |
+| `AUTO_LOGIN_QQ` | 继承 `NTQQ_ACCOUNT` | 自动登录 QQ 号 |
+| `PROTOCOL` / `CDN` / `NATIVEQQ_CONFIG` | 留空 | 上游高级协议与镜像参数 |
+
+**会话掉线 / 重新扫码登录**：
+1. 查看容器日志确认状态：`docker compose logs --tail=80 llbot`。
+2. 通过 SSH 端口转发打开本地 WebUI：`ssh -L 3080:127.0.0.1:3080 <your-server>`，访问 `http://127.0.0.1:3080` 使用 `llbot_config/webui_token.txt` 密码登录并重新扫码。
+3. 验证 OneBot 接口在线：
+   ```bash
+   curl -H "Authorization: Bearer <QQ_BOT_TOKEN>" http://127.0.0.1:3000/get_status
+   ```
