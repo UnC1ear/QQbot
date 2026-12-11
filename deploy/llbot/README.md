@@ -32,7 +32,7 @@ docker compose up -d
 
 ## 4. 对接 pighub-bot
 
-确认 `llbot` 登录就绪后，用覆盖配置将 `pighub-bot` 切换到 `llbot_default` 网络和 `http://llbot:3000`：
+确认 `llbot` 登录就绪后，用覆盖配置将 `pighub-bot` 连接到 `llbot_default` 网络和 `http://llbot:3000`：
 
 ```bash
 docker compose \
