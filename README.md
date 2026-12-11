@@ -1,6 +1,6 @@
 # QQ Bot (`pighub-bot`)
 
-基于 OneBot 11 HTTP 协议的交互式 QQ 群机器人服务（由 `tech-pulse` 独立拆分）。
+基于 OneBot 11 HTTP 协议的交互式 QQ 群机器人服务。
 
 ## 核心功能
 
